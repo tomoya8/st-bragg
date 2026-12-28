@@ -1,0 +1,291 @@
+"""Streamlit visualization of X-ray diffraction from crystal planes."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any, Optional
+
+import matplotlib.pyplot as plt
+import numpy as np
+import streamlit as st
+from matplotlib.font_manager import FontProperties
+
+
+def _find_japanese_font() -> Optional[FontProperties]:
+    """Find a system font that contains Japanese glyphs."""
+    candidates = (
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKjp-Regular.otf",
+    )
+    for path in candidates:
+        try:
+            return FontProperties(fname=path)
+        except (FileNotFoundError, OSError):
+            continue
+    return None
+
+
+JAPANESE_FONT = _find_japanese_font()
+
+
+@dataclass(frozen=True)
+class DiffractionParameters:
+    lattice_constant: float
+    wavelength: float
+    theta_deg: float
+
+    @property
+    def theta(self) -> float:
+        return np.deg2rad(self.theta_deg)
+
+    @property
+    def wave_number(self) -> float:
+        return 2 * np.pi / self.wavelength
+
+    @property
+    def path_difference(self) -> float:
+        return 2 * self.lattice_constant * np.sin(self.theta)
+
+
+def reflect_line(
+    x: np.ndarray, y: np.ndarray, depth: float, theta: float
+) -> np.ndarray:
+    """Reflect an incident wave at a crystal plane, matching reflect_line.m."""
+    p = 3.0
+    q = p / 20
+    result: list[np.ndarray] = []
+
+    cos_theta = np.cos(theta)
+    sin_theta = np.sin(theta)
+
+    incident = x <= depth * sin_theta + p
+    if np.any(incident):
+        y_inc = y[incident] - depth * cos_theta
+        x_inc = x[incident] * cos_theta + y_inc * sin_theta
+        y_inc_rotated = -x[incident] * sin_theta + y_inc * cos_theta
+        result.append(
+            np.column_stack((x_inc[x_inc < q], y_inc_rotated[x_inc < q]))
+        )
+
+    reflected = x >= depth * sin_theta - p
+    if np.any(reflected):
+        x_ref = x[reflected] - depth * sin_theta
+        x_ref_rotated = x_ref * cos_theta - y[reflected] * sin_theta
+        y_ref_rotated = x_ref * sin_theta + y[reflected] * cos_theta - depth
+        result.append(
+            np.column_stack(
+                (
+                    x_ref_rotated[x_ref_rotated > -q],
+                    y_ref_rotated[x_ref_rotated > -q],
+                )
+            )
+        )
+
+    return np.vstack(result) if result else np.empty((0, 2))
+
+
+def wave_coordinates(
+    parameters: DiffractionParameters, frame: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return upper, lower, and summed wave coordinates for one animation frame."""
+    lc = parameters.lattice_constant
+    theta = parameters.theta
+    k = parameters.wave_number
+    path_difference = parameters.path_difference
+
+    x_upper = np.arange(-3 * lc, 3 * lc + 0.05, 0.1)
+    x_lower = np.concatenate(
+        (x_upper, np.arange(3 * lc, 3 * lc + path_difference + 0.05, 0.1))
+    )
+
+    upper_visible = x_upper < -3 * lc + frame
+    lower_visible = x_lower < -3 * lc + frame
+    x2_upper = x_upper[upper_visible]
+    x1_lower = x_lower[lower_visible]
+
+    y_upper = 1.5 * np.sin(k * (x2_upper - frame) + np.pi)
+    y_lower = 1.5 * np.sin(k * (x1_lower - frame) + np.pi)
+    upper = reflect_line(x2_upper, y_upper, 0, theta)
+    lower = reflect_line(x1_lower, y_lower, lc, theta)
+
+    sum_visible = x2_upper > path_difference / 2
+    x_sum = x2_upper[sum_visible]
+    y_sum = (
+        1.5 * np.sin(k * (x_sum - frame) + np.pi)
+        + 1.5 * np.sin(k * (x_sum + path_difference - frame) + np.pi)
+    )
+    summed = reflect_line(x_sum, y_sum, 0, theta)
+    return upper, lower, summed
+
+
+def create_figure(
+    parameters: DiffractionParameters,
+) -> tuple[plt.Figure, tuple[Any, Any, Any]]:
+    """Create the static scene and reusable waveform artists."""
+    lc = parameters.lattice_constant
+
+    figure, axis = plt.subplots(figsize=(11, 7))
+    bgcolor = "#f2f2f2"
+    axis.set_facecolor(bgcolor)
+    figure.patch.set_facecolor(bgcolor)
+    axis.set_xlim(-15, 15)
+    axis.set_ylim(-10, 15)
+    axis.axis("off")
+
+    axis.text(
+        -14,
+        13.5,
+        f"θ = {parameters.theta_deg:.1f}°   d = {lc:.1f}   "
+        f"λ = {parameters.wavelength:.1f}",
+        fontsize=16,
+    )
+
+    for depth in (0, -lc, -2 * lc):
+        axis.plot([-3 * lc, 3 * lc], [depth, depth], color="#b3b3b3", linewidth=2)
+
+    x_path = np.arange(-3 * lc, 3 * lc + 0.05, 0.1)
+    axis.plot(
+        *reflect_line(x_path, np.zeros_like(x_path), 0, parameters.theta).T,
+        color="#b3b3b3",
+        linewidth=2,
+    )
+    x_lower_path = np.concatenate(
+        (x_path, np.arange(3 * lc, 3 * lc + parameters.path_difference + 0.05, 0.1))
+    )
+    axis.plot(
+        *reflect_line(
+            x_lower_path, np.zeros_like(x_lower_path), lc, parameters.theta
+        ).T,
+        color="#b3b3b3",
+        linewidth=2,
+    )
+
+    lattice_x, lattice_y = np.meshgrid(
+        np.arange(-3 * lc, 3 * lc + 0.1, lc), np.arange(-2 * lc, 0.1, lc)
+    )
+    axis.plot(
+        lattice_x,
+        lattice_y,
+        "o",
+        markersize=8,
+        markeredgecolor="#808080",
+        markerfacecolor="#808080",
+    )
+    axis.plot(0, 0, "o", markersize=8, color="red")
+    axis.plot(0, -lc, "o", markersize=8, color="blue")
+
+    upper_line, = axis.plot([], [], color="red", linewidth=2.5)
+    lower_line, = axis.plot([], [], color="blue", linewidth=2.5)
+    sum_line, = axis.plot([], [], color="green", linewidth=1.5)
+
+    annotation = {
+        "fontsize": 11,
+    }
+    if JAPANESE_FONT is not None:
+        annotation["fontproperties"] = JAPANESE_FONT
+    axis.text(
+        -14,
+        -9,
+        f"光路差 Δ = 2d sinθ = {parameters.path_difference:.2f}",
+        **annotation,
+    )
+    figure.tight_layout()
+    return figure, (upper_line, lower_line, sum_line)
+
+
+def update_figure(
+    parameters: DiffractionParameters,
+    frame: float,
+    waveform_lines: tuple[Any, Any, Any],
+) -> None:
+    """Update only waveform data, keeping the static scene intact."""
+    upper, lower, summed = wave_coordinates(parameters, frame)
+    upper_line, lower_line, sum_line = waveform_lines
+    upper_line.set_data(upper[:, 0], upper[:, 1])
+    lower_line.set_data(lower[:, 0], lower[:, 1])
+    sum_line.set_data(summed[:, 0], summed[:, 1])
+
+
+def preset_angles(lattice_constant: float, wavelength: float) -> tuple[float, float]:
+    """Return first-order constructive and destructive interference angles."""
+    diffraction_angle = np.rad2deg(
+        np.arcsin(np.clip(wavelength / (2 * lattice_constant), -1.0, 1.0))
+    )
+    no_diffraction_angle = np.rad2deg(
+        np.arcsin(np.clip(wavelength / (4 * lattice_constant), -1.0, 1.0))
+    )
+    return float(diffraction_angle), float(no_diffraction_angle)
+
+
+def make_figure(
+    parameters: DiffractionParameters, frame: float
+) -> plt.Figure:
+    """Create the crystal planes and waveforms for one animation frame."""
+    figure, waveform_lines = create_figure(parameters)
+    update_figure(parameters, frame, waveform_lines)
+    return figure
+
+
+def main() -> None:
+    st.set_page_config(page_title="Bragg回折の可視化", layout="wide")
+    st.title("結晶面によるX線回折")
+    st.caption("入射波・反射波・合成波の可視化")
+
+    with st.sidebar:
+        st.header("パラメータ")
+        lattice_constant = st.slider("格子面間隔 d", 2.0, 12.0, 8.0, 0.1)
+        wavelength = st.slider("波長 λ", 1.0, 12.0, 5.0, 0.1)
+        diffraction_angle, no_diffraction_angle = preset_angles(
+            lattice_constant, wavelength
+        )
+        angle_preset = st.selectbox(
+            "入射角 θ のプリセット",
+            (
+                "手動設定",
+                f"回折する ({diffraction_angle:.1f}°)",
+                f"回折しない ({no_diffraction_angle:.1f}°)",
+            ),
+        )
+        if angle_preset.startswith("回折する"):
+            default_theta = diffraction_angle
+        elif angle_preset.startswith("回折しない"):
+            default_theta = no_diffraction_angle
+        else:
+            default_theta = 9.0
+        theta_deg = st.slider(
+            "入射角 θ (°)",
+            0.0,
+            80.0,
+            min(default_theta, 80.0),
+            0.1,
+            disabled=angle_preset != "手動設定",
+        )
+        frame = st.slider("アニメーション位置", 0.0, 80.0, 0.0, 0.1)
+        play = st.button("アニメーション再生", type="primary")
+        st.info("赤: 上の面、青: 下の面、緑: 反射波の合成")
+
+    parameters = DiffractionParameters(
+        lattice_constant=lattice_constant,
+        wavelength=wavelength,
+        theta_deg=theta_deg,
+    )
+    plot_placeholder = st.empty()
+
+    if play:
+        figure, waveform_lines = create_figure(parameters)
+        for current_frame in np.arange(0.0, 80.1, 0.5):
+            update_figure(parameters, current_frame, waveform_lines)
+            plot_placeholder.pyplot(figure, clear_figure=False)
+            time.sleep(0.03)
+        plt.close(figure)
+    else:
+        figure = make_figure(parameters, frame)
+        plot_placeholder.pyplot(figure, clear_figure=True)
+        plt.close(figure)
+
+
+if __name__ == "__main__":
+    main()
