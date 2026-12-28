@@ -3,12 +3,13 @@ name = "st-bragg"
 version = "0.1.0"
 description = "Streamlit visualization of X-ray diffraction from crystal planes"
 readme = "README.md"
+license = { file = "LICENSE" }
 authors = [
     { name = "Tomoya Konishi", email = "gea01051@yahoo.co.jp" }
 ]
 requires-python = ">=3.9"
 dependencies = [
-    "matplotlib>=3.7",
+    "matplotlib>=3.7,<3.11",
     "numpy>=1.24",
     "streamlit>=1.30",
 ]

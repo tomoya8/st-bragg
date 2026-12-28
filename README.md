@@ -28,6 +28,10 @@ uv run streamlit run app.py
 uv run python -m unittest discover -s tests -v
 ```
 
+## ライセンス
+
+MIT License
+
 ## ディレクトリ構成
 
 ```text
