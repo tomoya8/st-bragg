@@ -70,8 +70,23 @@ def reflect_line(
     return np.vstack(result) if result else np.empty((0, 2))
 
 
+def wave_grid(
+    parameters: DiffractionParameters,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build the fixed x-coordinates used by every animation frame."""
+    lc = parameters.lattice_constant
+    path_difference = parameters.path_difference
+    x_upper = np.arange(-3 * lc, 3 * lc + 0.05, 0.1)
+    x_lower = np.concatenate(
+        (x_upper, np.arange(3 * lc, 3 * lc + path_difference + 0.05, 0.1))
+    )
+    return x_upper, x_lower
+
+
 def wave_coordinates(
-    parameters: DiffractionParameters, frame: float
+    parameters: DiffractionParameters,
+    frame: float,
+    grid: Optional[tuple[np.ndarray, np.ndarray]] = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return upper, lower, and summed wave coordinates for one animation frame."""
     lc = parameters.lattice_constant
@@ -79,10 +94,9 @@ def wave_coordinates(
     k = parameters.wave_number
     path_difference = parameters.path_difference
 
-    x_upper = np.arange(-3 * lc, 3 * lc + 0.05, 0.1)
-    x_lower = np.concatenate(
-        (x_upper, np.arange(3 * lc, 3 * lc + path_difference + 0.05, 0.1))
-    )
+    if grid is None:
+        grid = wave_grid(parameters)
+    x_upper, x_lower = grid
 
     upper_visible = x_upper < -3 * lc + frame
     lower_visible = x_lower < -3 * lc + frame
@@ -134,14 +148,11 @@ def create_figure(
     for depth in (0, -lc, -2 * lc):
         axis.plot([-3 * lc, 3 * lc], [depth, depth], color="#b3b3b3", linewidth=2)
 
-    x_path = np.arange(-3 * lc, 3 * lc + 0.05, 0.1)
+    x_path, x_lower_path = wave_grid(parameters)
     axis.plot(
         *reflect_line(x_path, np.zeros_like(x_path), 0, parameters.theta).T,
         color="#b3b3b3",
         linewidth=2,
-    )
-    x_lower_path = np.concatenate(
-        (x_path, np.arange(3 * lc, 3 * lc + parameters.path_difference + 0.05, 0.1))
     )
     axis.plot(
         *reflect_line(
@@ -183,9 +194,10 @@ def update_figure(
     parameters: DiffractionParameters,
     frame: float,
     waveform_lines: tuple[Any, Any, Any],
+    grid: Optional[tuple[np.ndarray, np.ndarray]] = None,
 ) -> None:
     """Update only waveform data, keeping the static scene intact."""
-    upper, lower, summed = wave_coordinates(parameters, frame)
+    upper, lower, summed = wave_coordinates(parameters, frame, grid)
     upper_line, lower_line, sum_line = waveform_lines
     upper_line.set_data(upper[:, 0], upper[:, 1])
     lower_line.set_data(lower[:, 0], lower[:, 1])
@@ -223,7 +235,10 @@ def make_figure(
 def main() -> None:
     st.set_page_config(page_title="Bragg回折の可視化", layout="wide")
     st.title("結晶面によるX線回折")
-    st.caption("入射波・反射波・合成波の可視化")
+    st.caption(
+        "入射波・反射波・合成波の可視化"
+        "（赤: 上の面、青: 下の面、緑: 反射波の合成）"
+    )
 
     with st.sidebar:
         st.header("パラメータ")
@@ -255,14 +270,13 @@ def main() -> None:
         theta_deg = st.slider(
             "入射角 θ (°)",
             0.0,
-            80.0,
-            min(default_theta, 80.0),
+            90.0,
+            min(default_theta, 90.0),
             0.1,
             disabled=angle_preset != "手動設定",
         )
         frame = st.slider("アニメーション位置", 0.0, 80.0, 0.0, 0.1)
         play = st.button("アニメーション再生", type="primary")
-        st.info("赤: 上の面、青: 下の面、緑: 反射波の合成")
 
     parameters = DiffractionParameters(
         lattice_constant=lattice_constant,
@@ -272,9 +286,10 @@ def main() -> None:
     plot_placeholder = st.empty()
 
     if play:
+        grid = wave_grid(parameters)
         figure, waveform_lines = create_figure(parameters)
         for current_frame in np.arange(0.0, 80.1, ANIMATION_FRAME_STEP):
-            update_figure(parameters, current_frame, waveform_lines)
+            update_figure(parameters, current_frame, waveform_lines, grid)
             plot_placeholder.pyplot(figure, clear_figure=False)
             time.sleep(ANIMATION_DELAY_SECONDS)
         plt.close(figure)
