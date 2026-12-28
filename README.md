@@ -16,12 +16,19 @@ uv run streamlit run app.py
 合成波は常に表示されます。
 「アニメーション再生」を押すと、MATLAB版と同じように波が結晶面を進みます。
 
+## テスト
+
+```bash
+uv run python -m unittest discover -s tests -v
+```
+
 ## ディレクトリ構成
 
 ```text
 .
 ├── app.py                    # Streamlitの起動エントリーポイント
 ├── src/st_bragg/app.py       # アプリケーション本体
+├── tests/test_app.py         # 数値計算・描画の自動テスト
 ├── reference/matlab/         # 移植元のMATLABコード
 ├── pyproject.toml            # プロジェクト定義・依存関係
 └── uv.lock                  # 依存関係の固定

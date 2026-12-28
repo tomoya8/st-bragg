@@ -9,26 +9,9 @@ from typing import Any, Optional
 import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
-from matplotlib.font_manager import FontProperties
 
-
-def _find_japanese_font() -> Optional[FontProperties]:
-    """Find a system font that contains Japanese glyphs."""
-    candidates = (
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJKjp-Regular.otf",
-    )
-    for path in candidates:
-        try:
-            return FontProperties(fname=path)
-        except (FileNotFoundError, OSError):
-            continue
-    return None
-
-
-JAPANESE_FONT = _find_japanese_font()
+ANIMATION_FRAME_STEP = 1.0
+ANIMATION_DELAY_SECONDS = 0.005
 
 
 @dataclass(frozen=True)
@@ -126,18 +109,23 @@ def create_figure(
 ) -> tuple[plt.Figure, tuple[Any, Any, Any]]:
     """Create the static scene and reusable waveform artists."""
     lc = parameters.lattice_constant
+    x_margin = max(3.0, parameters.path_difference)
+    x_min = -3 * lc - x_margin
+    x_max = 3 * lc + x_margin
+    y_min = min(-10.0, -2 * lc - 3.0)
+    y_max = 15.0
 
     figure, axis = plt.subplots(figsize=(11, 7))
     bgcolor = "#f2f2f2"
     axis.set_facecolor(bgcolor)
     figure.patch.set_facecolor(bgcolor)
-    axis.set_xlim(-15, 15)
-    axis.set_ylim(-10, 15)
+    axis.set_xlim(x_min, x_max)
+    axis.set_ylim(y_min, y_max)
     axis.axis("off")
 
     axis.text(
-        -14,
-        13.5,
+        x_min + 1,
+        y_max - 1.5,
         f"θ = {parameters.theta_deg:.1f}°   d = {lc:.1f}   "
         f"λ = {parameters.wavelength:.1f}",
         fontsize=16,
@@ -181,16 +169,11 @@ def create_figure(
     lower_line, = axis.plot([], [], color="blue", linewidth=2.5)
     sum_line, = axis.plot([], [], color="green", linewidth=1.5)
 
-    annotation = {
-        "fontsize": 11,
-    }
-    if JAPANESE_FONT is not None:
-        annotation["fontproperties"] = JAPANESE_FONT
     axis.text(
-        -14,
-        -9,
-        f"光路差 Δ = 2d sinθ = {parameters.path_difference:.2f}",
-        **annotation,
+        x_min + 1,
+        y_min + 1,
+        f"Path difference Δ = 2d sinθ = {parameters.path_difference:.2f}",
+        fontsize=11,
     )
     figure.tight_layout()
     return figure, (upper_line, lower_line, sum_line)
@@ -209,15 +192,23 @@ def update_figure(
     sum_line.set_data(summed[:, 0], summed[:, 1])
 
 
-def preset_angles(lattice_constant: float, wavelength: float) -> tuple[float, float]:
+def preset_angles(
+    lattice_constant: float, wavelength: float
+) -> tuple[Optional[float], Optional[float]]:
     """Return first-order constructive and destructive interference angles."""
-    diffraction_angle = np.rad2deg(
-        np.arcsin(np.clip(wavelength / (2 * lattice_constant), -1.0, 1.0))
+    diffraction_ratio = wavelength / (2 * lattice_constant)
+    no_diffraction_ratio = wavelength / (4 * lattice_constant)
+    diffraction_angle = (
+        float(np.rad2deg(np.arcsin(diffraction_ratio)))
+        if diffraction_ratio <= 1.0
+        else None
     )
-    no_diffraction_angle = np.rad2deg(
-        np.arcsin(np.clip(wavelength / (4 * lattice_constant), -1.0, 1.0))
+    no_diffraction_angle = (
+        float(np.rad2deg(np.arcsin(no_diffraction_ratio)))
+        if no_diffraction_ratio <= 1.0
+        else None
     )
-    return float(diffraction_angle), float(no_diffraction_angle)
+    return diffraction_angle, no_diffraction_angle
 
 
 def make_figure(
@@ -241,20 +232,26 @@ def main() -> None:
         diffraction_angle, no_diffraction_angle = preset_angles(
             lattice_constant, wavelength
         )
+        preset_options = ["手動設定"]
+        if diffraction_angle is not None:
+            preset_options.append(f"回折する ({diffraction_angle:.1f}°)")
+        if no_diffraction_angle is not None:
+            preset_options.append(f"回折しない ({no_diffraction_angle:.1f}°)")
         angle_preset = st.selectbox(
             "入射角 θ のプリセット",
-            (
-                "手動設定",
-                f"回折する ({diffraction_angle:.1f}°)",
-                f"回折しない ({no_diffraction_angle:.1f}°)",
-            ),
+            preset_options,
         )
-        if angle_preset.startswith("回折する"):
+        if angle_preset.startswith("回折する") and diffraction_angle is not None:
             default_theta = diffraction_angle
-        elif angle_preset.startswith("回折しない"):
+        elif (
+            angle_preset.startswith("回折しない")
+            and no_diffraction_angle is not None
+        ):
             default_theta = no_diffraction_angle
         else:
             default_theta = 9.0
+        if diffraction_angle is None:
+            st.warning("現在の d と λ では回折条件を満たせません。")
         theta_deg = st.slider(
             "入射角 θ (°)",
             0.0,
@@ -276,10 +273,10 @@ def main() -> None:
 
     if play:
         figure, waveform_lines = create_figure(parameters)
-        for current_frame in np.arange(0.0, 80.1, 0.5):
+        for current_frame in np.arange(0.0, 80.1, ANIMATION_FRAME_STEP):
             update_figure(parameters, current_frame, waveform_lines)
             plot_placeholder.pyplot(figure, clear_figure=False)
-            time.sleep(0.03)
+            time.sleep(ANIMATION_DELAY_SECONDS)
         plt.close(figure)
     else:
         figure = make_figure(parameters, frame)
