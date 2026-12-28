@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import escape
 import time
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -11,6 +12,7 @@ import numpy as np
 import streamlit as st
 
 ANIMATION_FRAME_STEP = 1.0
+ANIMATION_END = 80.0
 ANIMATION_DELAY_SECONDS = 0.005
 
 
@@ -232,6 +234,21 @@ def make_figure(
     return figure
 
 
+def render_condition_metric(column: Any, label: str, value: str) -> None:
+    """Render a compact diffraction-condition metric."""
+    column.markdown(
+        f"""
+        <div style="margin-bottom: 0.5rem;">
+            <div style="font-size: 0.9rem; color: #666;">{escape(label)}</div>
+            <div style="font-size: 1.25rem; font-weight: 600;">
+                {escape(value)}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def main() -> None:
     st.set_page_config(page_title="Bragg回折の可視化", layout="wide")
     st.title("結晶面によるX線回折")
@@ -275,7 +292,13 @@ def main() -> None:
             0.1,
             disabled=angle_preset != "手動設定",
         )
-        frame = st.slider("アニメーション位置", 0.0, 80.0, 0.0, 0.1)
+        frame = st.slider(
+            "アニメーション位置",
+            0.0,
+            ANIMATION_END,
+            0.0,
+            0.1,
+        )
         play = st.button("アニメーション再生", type="primary")
 
     parameters = DiffractionParameters(
@@ -283,12 +306,12 @@ def main() -> None:
         wavelength=wavelength,
         theta_deg=theta_deg,
     )
-    plot_placeholder = st.empty()
 
+    plot_placeholder = st.empty()
     if play:
         grid = wave_grid(parameters)
         figure, waveform_lines = create_figure(parameters)
-        for current_frame in np.arange(0.0, 80.1, ANIMATION_FRAME_STEP):
+        for current_frame in np.arange(0.0, ANIMATION_END + 0.1, ANIMATION_FRAME_STEP):
             update_figure(parameters, current_frame, waveform_lines, grid)
             plot_placeholder.pyplot(figure, clear_figure=False)
             time.sleep(ANIMATION_DELAY_SECONDS)
@@ -297,6 +320,29 @@ def main() -> None:
         figure = make_figure(parameters, frame)
         plot_placeholder.pyplot(figure, clear_figure=True)
         plt.close(figure)
+
+    path_difference = parameters.path_difference
+    phase_ratio = path_difference / parameters.wavelength
+    nearest_order = round(phase_ratio)
+    constructive_error = abs(phase_ratio - nearest_order)
+    destructive_error = abs(phase_ratio - (round(phase_ratio - 0.5) + 0.5))
+    if constructive_error <= destructive_error:
+        condition = f"強め合い（n ≈ {nearest_order}）"
+    else:
+        condition = "弱め合い"
+
+    st.subheader("回折条件")
+    metric_columns = st.columns(3)
+    render_condition_metric(metric_columns[0], "光路差 Δ", f"{path_difference:.2f}")
+    render_condition_metric(metric_columns[1], "n", f"{phase_ratio:.3f}")
+    render_condition_metric(metric_columns[2], "判定", condition)
+    st.latex(r"2d\sin\theta = n\lambda")
+    with st.expander("Braggの法則について"):
+        st.markdown(
+            "Braggの法則では、隣り合う結晶面からの反射波の光路差が"
+            "波長の整数倍になると、波が強め合って回折ピークが現れます。"
+            "光路差が波長の半整数倍の場合は、反射波が弱め合います。"
+        )
 
 
 if __name__ == "__main__":
